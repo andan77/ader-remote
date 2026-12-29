@@ -1,0 +1,499 @@
+# 에이더 원격 (Ader Remote) 브랜드 클라이언트 자동 빌드 v0.1.0
+# ─────────────────────────────────────────────────────────────────────────────
+# 위치: RustDesk 포크 저장소의 .github/workflows/build-ader-remote.yml
+# 대상: Windows x64 (.exe, portable self-extracted) + Android ARM64 (.apk)
+# 기준: rustdesk/rustdesk master · 1.5.5 · Flutter 3.24.5 · Rust 1.75 · NDK r28c
+#       (2026-12-30 andan77/ader-remote master 3d0d3fe 기준, 업스트림 flutter-build.yml
+#        build-for-windows-flutter(x64)·build-rustdesk-android(aarch64) 단계를 그대로 축약)
+#
+# - 업스트림의 재사용 워크플로(bridge.yml, third-party-RustDeskTempTopMostWindow.yml)를
+#   그대로 호출하고, 빌드 단계는 업스트림 flutter-build.yml 의 Windows x64 / Android arm64
+#   단계를 따라 옮겼다. 브랜딩 패치(patches/apply-branding.py)는 체크아웃 직후 소스에 적용한다.
+# - 서버 주소·공개키는 patches/ader-branding.config.json 에 있어 소스 패치로 내장된다.
+#   GitHub Secrets 에는 "비밀값"(키스토어 비밀번호, 서명 인증서 비밀번호)만 넣는다.
+# - 비밀값이 설정되지 않으면: Android 는 서명 없이(경고) 아티팩트만, Windows 는 서명 없이
+#   (SmartScreen 경고) 아티팩트만 올라간다.
+# ─────────────────────────────────────────────────────────────────────────────
+name: Build Ader Remote (branded RustDesk)
+
+on:
+  workflow_dispatch:
+    inputs:
+      platforms:
+        description: "빌드 대상 (all / windows / android)"
+        type: choice
+        options:
+          - all
+          - windows
+          - android
+        default: all
+      release_tag:
+        description: "릴리스 태그 (예: ader-v0.1.0). 비우면 아티팩트만 업로드"
+        type: string
+        required: false
+        default: ""
+  push:
+    tags:
+      - "ader-v*"
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: ader-remote-brand-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # ── 업스트림 고정값 (2026-12-30 master flutter-build.yml 과 동일) ───────────
+  RUSTDESK_VERSION: "1.5.5"
+  RUST_VERSION: "1.75"
+  FLUTTER_VERSION: "3.24.5"
+  ANDROID_FLUTTER_VERSION: "3.24.5"
+  NDK_VERSION: "r28c"
+  CARGO_NDK_VERSION: "3.1.2"
+  LLVM_VERSION: "15.0.6"
+  VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
+  # ── 비밀값 (Secrets 에 없으면 빈 문자열) ──────────────────────────────────
+  ANDROID_SIGNING_KEY: ${{ secrets.ANDROID_SIGNING_KEY }}
+  ANDROID_ALIAS: ${{ secrets.ANDROID_ALIAS }}
+  ANDROID_KEY_STORE_PASSWORD: ${{ secrets.ANDROID_KEY_STORE_PASSWORD }}
+  ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+  WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+  WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+  RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+  RELEASE_IS_TAG: ${{ github.event_name == 'push' || inputs.release_tag != '' }}
+
+jobs:
+  # 업스트림과 동일하게 flutter-rust-bridge 생성 파일(bridge-artifact)을 먼저 만든다.
+  bridge:
+    uses: ./.github/workflows/bridge.yml
+    with:
+      use-cache: true
+
+  # Windows 탑모스트 윈도우 DLL (업스트림 windows 잡이 받아 쓰는 아티팩트)
+  topmost-window:
+    uses: ./.github/workflows/third-party-RustDeskTempTopMostWindow.yml
+    with:
+      upload-artifact: true
+      target: windows-2022
+      configuration: Release
+      platform: x64
+      target_version: Windows10
+
+  # ── Windows x64 (self-extracted portable exe) ────────────────────────────
+  windows-x64:
+    name: Windows x64 (portable exe)
+    needs: [bridge, topmost-window]
+    if: ${{ github.event_name == 'push' || inputs.platforms == 'all' || inputs.platforms == 'windows' }}
+    runs-on: windows-2022
+    steps:
+      - name: Checkout fork (with submodules)
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Apply Ader branding patches
+        shell: bash
+        run: |
+          python patches/apply-branding.py --repo .
+          python patches/apply-branding.py --repo . --check
+
+      - name: Restore bridge files
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: bridge-artifact
+          path: ./
+
+      - name: Install LLVM and Clang
+        uses: KyleMayes/install-llvm-action@v2
+        with:
+          version: ${{ env.LLVM_VERSION }}
+
+      - name: Ensure unzip is available for Flutter
+        shell: bash
+        run: |
+          if ! command -v unzip >/dev/null; then
+            choco install unzip --yes --no-progress
+            echo "C:/ProgramData/chocolatey/bin" >> "$GITHUB_PATH"
+          fi
+
+      - name: Install Flutter
+        id: flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          architecture: x64
+
+      - name: Replace engine with rustdesk custom flutter engine
+        shell: pwsh
+        run: |
+          flutter doctor -v
+          flutter precache --windows
+          Invoke-WebRequest -Uri https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip -OutFile windows-x64-release.zip
+          if ((Get-FileHash windows-x64-release.zip -Algorithm SHA256).Hash -ne 'ec8cabf36ee4ff24c8d98de25b00e70781eb03876265aee84d0fe554a110036e') { throw 'windows-x64-release.zip: SHA-256 mismatch' }
+          Expand-Archive -Path windows-x64-release.zip -DestinationPath windows-x64-release
+          mv -Force windows-x64-release/*  C:/hostedtoolcache/windows/flutter/stable-${{ env.FLUTTER_VERSION }}-x64/bin/cache/artifacts/engine/windows-x64-release/
+
+      - name: Patch flutter
+        shell: bash
+        run: |
+          cp .github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff $(dirname $(dirname $(which flutter)))
+          cd $(dirname $(dirname $(which flutter)))
+          git apply flutter_3.24.4_dropdown_menu_enableFilter.diff
+
+      - name: Get Flutter packages (lockfile enforced)
+        working-directory: flutter
+        run: flutter pub get --enforce-lockfile
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: x86_64-pc-windows-msvc
+          components: "rustfmt"
+
+      - name: Setup vcpkg
+        uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgDirectory: C:\vcpkg
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+
+      - name: Install vcpkg dependencies
+        shell: bash
+        env:
+          VCPKG_BINARY_SOURCES: clear
+          VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-static
+        run: |
+          if ! $VCPKG_ROOT/vcpkg \
+            install \
+            --triplet x64-windows-static \
+            --x-install-root="$VCPKG_ROOT/installed"; then
+            find "${VCPKG_ROOT}/" -name "*.log" | while read -r _1; do
+              echo "$_1:"
+              echo "======"
+              cat "$_1"
+              echo "======"
+              echo ""
+            done
+            exit 1
+          fi
+
+      - name: Build rustdesk
+        shell: pwsh
+        run: |
+          python .\build.py --portable --flutter --skip-portable-pack --hwcodec --vram
+          mv ./flutter/build/windows/x64/runner/Release ./rustdesk
+
+          # Download usbmmidd_v2.zip and extract it to ./rustdesk
+          Invoke-WebRequest -Uri https://github.com/rustdesk-org/rdev/releases/download/usbmmidd_v2/usbmmidd_v2.zip -OutFile usbmmidd_v2.zip
+          if ((Get-FileHash usbmmidd_v2.zip -Algorithm SHA256).Hash -ne '629b51e9944762bae73948171c65d09a79595cf4c771a82ebc003fbba5b24f51') { throw 'usbmmidd_v2.zip: SHA-256 mismatch' }
+          Expand-Archive usbmmidd_v2.zip -DestinationPath .
+          Remove-Item -Path usbmmidd_v2\Win32 -Recurse
+          Remove-Item -Path "usbmmidd_v2\deviceinstaller64.exe", "usbmmidd_v2\deviceinstaller.exe", "usbmmidd_v2\usbmmidd.bat"
+          mv -Force .\usbmmidd_v2 ./rustdesk
+
+          # Download printer driver files and extract them to ./rustdesk
+          try {
+            $checksum_driver = 'c4cf4d3b48c4d9079b243edc43bb1db03b076282bc259c9f49883e9db20fa8b5'
+            $checksum_adapter = 'e90e5d52c8807b4c6293c78a52479338715e0bf396b1b34802777b8c452e6781'
+            $baseUrl = 'https://github.com/rustdesk/hbb_common/releases/download/driver'
+            Invoke-WebRequest -Uri "$baseUrl/rustdesk_printer_driver_v4-1.4.zip" -OutFile rustdesk_printer_driver_v4-1.4.zip
+            Invoke-WebRequest -Uri "$baseUrl/printer_driver_adapter.zip" -OutFile printer_driver_adapter.zip
+
+            $downloadsum_driver = Get-FileHash -Path rustdesk_printer_driver_v4-1.4.zip -Algorithm SHA256
+            $downloadsum_adapter = Get-FileHash -Path printer_driver_adapter.zip -Algorithm SHA256
+            if ($checksum_driver -eq $downloadsum_driver.Hash -and $checksum_adapter -eq $downloadsum_adapter.Hash) {
+                Write-Output "rustdesk_printer_driver_v4-1.4, checksums match, extract the file."
+                Expand-Archive rustdesk_printer_driver_v4-1.4.zip -DestinationPath .
+                mkdir ./rustdesk/drivers
+                Move-Item -Force ".\rustdesk_printer_driver_v4-1.4" ./rustdesk/drivers/RustDeskPrinterDriver
+                Expand-Archive printer_driver_adapter.zip -DestinationPath .
+                Move-Item -Force ".\printer_driver_adapter.dll" ./rustdesk/printer_driver_adapter.dll
+            } elseif ($checksum_driver -ne $downloadsum_driver.Hash) {
+                Write-Output "::error::rustdesk_printer_driver_v4-1.4.zip: SHA-256 mismatch"
+                exit 1
+            } else {
+                Write-Output "::error::printer_driver_adapter.zip: SHA-256 mismatch"
+                exit 1
+            }
+          } catch {
+              Write-Host "Ignore the printer driver error."
+          }
+
+      - name: find Runner.res
+        continue-on-error: true
+        shell: bash
+        run: |
+          runner_res=$(find . -name "Runner.res");
+          if [ "$runner_res" == "" ]; then
+            echo "Runner.res: not found";
+          else
+            echo "Runner.res: $runner_res";
+            cp $runner_res ./libs/portable/Runner.res;
+            ls -l ./libs/portable/Runner.res;
+          fi
+
+      - name: Download RustDeskTempTopMostWindow artifacts
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: topmostwindow-artifacts-x64
+          path: "./rustdesk"
+
+      - name: Build self-extracted executable
+        shell: bash
+        run: |
+          sed -i '/dpiAware/d' res/manifest.xml
+          pushd ./libs/portable
+          pip3 install --only-binary=:all: --require-hashes -r ../../.github/requirements/portable-pack.txt
+          python ./generate.py -f ../../rustdesk/ -o . -e ../../rustdesk/rustdesk.exe
+          popd
+          mkdir -p ./dist
+          mv ./target/release/rustdesk-portable-packer.exe "./dist/AderRemote-${RUSTDESK_VERSION}-windows-x64.exe"
+          echo "EXE_PATH=dist/AderRemote-${RUSTDESK_VERSION}-windows-x64.exe" >> "$GITHUB_ENV"
+          ls -l dist
+
+      - name: Package portable folder (zip)
+        shell: pwsh
+        run: Compress-Archive -Path ./rustdesk -DestinationPath "./dist/AderRemote-${env:RUSTDESK_VERSION}-windows-x64-portable.zip"
+
+      - name: Sign exe (optional, needs WINDOWS_CERT_PFX_BASE64 / WINDOWS_CERT_PASSWORD)
+        if: ${{ env.WINDOWS_CERT_PFX_BASE64 != '' && env.WINDOWS_CERT_PASSWORD != '' }}
+        shell: pwsh
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'ader-codesign.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64))
+          $signtool = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin' -Recurse -Filter signtool.exe |
+            Where-Object { $_.FullName -match 'x64' } | Sort-Object FullName -Descending | Select-Object -First 1
+          & $signtool.FullName sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /f $pfx /p $env:WINDOWS_CERT_PASSWORD $env:EXE_PATH
+          Remove-Item -Force $pfx
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AderRemote-${{ env.RUSTDESK_VERSION }}-windows-x64
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Publish Windows release asset
+        if: ${{ env.RELEASE_IS_TAG == 'true' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          prerelease: true
+          files: |
+            dist/AderRemote-${{ env.RUSTDESK_VERSION }}-windows-x64.exe
+            dist/AderRemote-${{ env.RUSTDESK_VERSION }}-windows-x64-portable.zip
+
+  # ── Android ARM64 (.apk) ─────────────────────────────────────────────────
+  android-arm64:
+    name: Android arm64 (apk)
+    needs: [bridge]
+    if: ${{ github.event_name == 'push' || inputs.platforms == 'all' || inputs.platforms == 'android' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@v1.3.1
+        with:
+          tool-cache: false
+          android: false
+          dotnet: true
+          haskell: true
+          large-packages: false
+          docker-images: true
+          swap-storage: false
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+               clang \
+               cmake \
+               curl \
+               gcc-multilib \
+               git \
+               g++ \
+               g++-multilib \
+               libayatana-appindicator3-dev \
+               libasound2-dev \
+               libc6-dev \
+               libclang-dev \
+               libunwind-dev \
+               libgstreamer1.0-dev \
+               libgstreamer-plugins-base1.0-dev \
+               libgtk-3-dev \
+               libpulse-dev \
+               libva-dev \
+               libxcb-randr0-dev \
+               libxcb-shape0-dev \
+               libxcb-xfixes0-dev \
+               libxdo-dev \
+               libxfixes-dev \
+               llvm-dev \
+               nasm \
+               ninja-build \
+               openjdk-17-jdk-headless \
+               pkg-config \
+               tree \
+               wget
+
+      - name: Checkout fork (with submodules)
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Apply Ader branding patches
+        shell: bash
+        run: |
+          python3 patches/apply-branding.py --repo .
+          python3 patches/apply-branding.py --repo . --check
+
+      - name: Check JNI natives are in ffi.FFI
+        shell: bash
+        run: |
+          bad=0
+          grep -rnE --include='*.rs' 'fn Java_' src libs | grep -v 'fn Java_ffi_FFI_' && bad=1
+          grep -rl --include='*.kt' 'external fun' flutter/android \
+            | grep -vx 'flutter/android/app/src/main/kotlin/ffi.kt' && bad=1
+          grep -rn --include='*.rs' 'com/carriez' src libs && bad=1
+          if [ "$bad" = 1 ]; then
+            echo "::error::Declare Android natives in ffi.FFI, export them as Java_ffi_FFI_*, and do not look up app classes by name (see AGENTS.md)"
+            exit 1
+          fi
+
+      - name: Install Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.ANDROID_FLUTTER_VERSION }}
+
+      - name: Patch flutter
+        run: |
+          cd $(dirname $(dirname $(which flutter)))
+          git apply ${{ github.workspace }}/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff
+
+      - name: Get Flutter packages (lockfile enforced)
+        working-directory: flutter
+        run: flutter pub get --enforce-lockfile
+
+      - name: Setup Android NDK
+        id: setup-ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: ${{ env.NDK_VERSION }}
+          add-to-path: true
+
+      - name: Setup vcpkg
+        uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgDirectory: /opt/artifacts/vcpkg
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+
+      - name: Install vcpkg dependencies (android arm64)
+        shell: bash
+        env:
+          VCPKG_BINARY_SOURCES: clear
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          if ! ./flutter/build_android_deps.sh "arm64-v8a"; then
+            find "${VCPKG_ROOT}/" -name "*.log" | while read -r _1; do
+              echo "$_1:"
+              echo "======"
+              cat "$_1"
+              echo "======"
+              echo ""
+            done
+            exit 1
+          fi
+
+      - name: Restore bridge files
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: bridge-artifact
+          path: ./
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: "rustfmt"
+
+      - name: Build rustdesk lib (aarch64)
+        shell: bash
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+          ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          rustup target add aarch64-linux-android
+          cargo install cargo-ndk --version ${CARGO_NDK_VERSION} --locked
+          ./flutter/ndk_arm64.sh
+          mkdir -p ./flutter/android/app/src/main/jniLibs/arm64-v8a
+          cp ./target/aarch64-linux-android/release/liblibrustdesk.so ./flutter/android/app/src/main/jniLibs/arm64-v8a/librustdesk.so
+
+      - name: Build APK (arm64)
+        shell: bash
+        env:
+          JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          export PATH=/usr/lib/jvm/java-17-openjdk-amd64/bin:$PATH
+          # Increase Gradle JVM memory for CI builds
+          sed -i "s/org.gradle.jvmargs=-Xmx1024M/org.gradle.jvmargs=-Xmx2g/g" ./flutter/android/gradle.properties
+          # temporary use debug sign config (서명은 아래 sign-apk 단계에서 한다)
+          sed -i "s/signingConfigs.release/signingConfigs.debug/g" ./flutter/android/app/build.gradle
+          mkdir -p ./flutter/android/app/src/main/jniLibs/arm64-v8a
+          cp ${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so ./flutter/android/app/src/main/jniLibs/arm64-v8a/
+          cp ./target/aarch64-linux-android/release/liblibrustdesk.so ./flutter/android/app/src/main/jniLibs/arm64-v8a/librustdesk.so
+          pushd flutter
+          flutter build apk --release --target-platform android-arm64 --split-per-abi
+          mv build/app/outputs/flutter-apk/app-arm64-v8a-release.apk ../dist-unsigned.apk
+          popd
+          mkdir -p signed-apk
+          mv dist-unsigned.apk "signed-apk/AderRemote-${RUSTDESK_VERSION}-android-arm64.apk"
+
+      - name: Setup sign tool version variable
+        shell: bash
+        run: |
+          BUILD_TOOL_VERSION=$(ls /usr/local/lib/android/sdk/build-tools/ | tail -n 1)
+          echo "ANDROID_SIGN_TOOL_VERSION=$BUILD_TOOL_VERSION" >> "$GITHUB_ENV"
+
+      - name: Sign APK (needs ANDROID_SIGNING_KEY / ANDROID_ALIAS / ANDROID_KEY_STORE_PASSWORD / ANDROID_KEY_PASSWORD)
+        id: sign-apk
+        if: ${{ env.ANDROID_SIGNING_KEY != '' && env.ANDROID_ALIAS != '' && env.ANDROID_KEY_STORE_PASSWORD != '' }}
+        uses: r0adkll/sign-android-release@349ebdef58775b1e0d8099458af0816dc79b6407 # v1
+        with:
+          releaseDirectory: ./signed-apk
+          signingKeyBase64: ${{ secrets.ANDROID_SIGNING_KEY }}
+          alias: ${{ secrets.ANDROID_ALIAS }}
+          keyStorePassword: ${{ secrets.ANDROID_KEY_STORE_PASSWORD }}
+          keyPassword: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        env:
+          BUILD_TOOLS_VERSION: ${{ env.ANDROID_SIGN_TOOL_VERSION }}
+
+      - name: Upload Android artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AderRemote-${{ env.RUSTDESK_VERSION }}-android-arm64
+          path: ${{ steps.sign-apk.outputs.signedReleaseFile || 'signed-apk/AderRemote-*-android-arm64.apk' }}
+          if-no-files-found: error
+
+      - name: Publish Android release asset
+        if: ${{ env.RELEASE_IS_TAG == 'true' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          prerelease: true
+          files: ${{ steps.sign-apk.outputs.signedReleaseFile || 'signed-apk/AderRemote-*-android-arm64.apk' }}
