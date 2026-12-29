@@ -26,6 +26,11 @@ import shutil
 import sys
 from pathlib import Path
 
+# Windows GitHub Actions cp1252 콘솔에서 한글 로그 출력 시 UnicodeEncodeError 방지
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+
 KIT_VERSION = "0.1.0"
 
 
