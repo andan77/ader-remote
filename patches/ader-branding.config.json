@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "kit": "ader-remote-client-brand",
+  "kit_version": "0.1.0",
+  "generated_at": "2026-12-30",
+  "note": "에이더 원격(Ader Remote) 브랜드 클라이언트 빌드의 단일 설정 원본. 비밀값(키스토어 비밀번호·토큰·인증서 비밀번호)은 여기에 넣지 말고 GitHub Actions Secrets에만 둔다. 아래 서버 주소/공개키는 어차피 바이너리에 컴파일되는 공개 값이다.",
+  "upstream": {
+    "repo": "rustdesk/rustdesk",
+    "ref": "master",
+    "verified_version": "1.5.5",
+    "verified_at": "2026-12-30",
+    "license": "AGPL-3.0"
+  },
+  "app": {
+    "display_name_ko": "에이더 원격",
+    "display_name_en": "Ader Remote",
+    "android_label": "에이더 원격",
+    "android_input_label": "에이더 원격 입력",
+    "android_application_id": "kr.co.ader.remote",
+    "android_namespace_note": "namespace(com.carriez.flutter_hbb)는 Kotlin/R 패키지 경로와 얽혀 있어 바꾸지 않는다. 설치 식별자(applicationId)만 kr.co.ader.remote 로 바꾼다.",
+    "android_accessibility_description_ko": "에이더 원격 화면 공유가 연결되면 다른 기기가 가상 터치로 이 휴대전화를 제어할 수 있도록 허용합니다.",
+    "windows_product_name": "에이더 원격",
+    "windows_file_description": "에이더 원격 (Ader Remote) — 에이더AI랩 원격지원",
+    "patch_internal_app_name": false,
+    "internal_app_name": "AderRemote",
+    "internal_app_name_note": "true로 켜면 libs/hbb_common/src/config.rs 의 APP_NAME 기본값을 바꾼다(= isCustomClient() true). 설정 폴더 경로·기본 옵션·SCAM 팝업 카운트다운(0초)까지 바뀌므로 첫 빌드 검증 뒤에 켜는 것을 권장."
+  },
+  "server": {
+    "rendezvous_server": "remote.ader.co.kr",
+    "rendezvous_servers_const": [
+      "remote.ader.co.kr"
+    ],
+    "relay_server": "remote.ader.co.kr:21117",
+    "relay_server_note": "relay-server 옵션을 비워 두면 클라이언트가 rendezvous 호스트의 +1 포트(21117)를 자동 사용한다(src/rendezvous_mediator.rs get_relay_server). 별도 패치는 필요 없다.",
+    "api_server": "https://remote.ader.co.kr",
+    "rs_pub_key": "qhlYjnMgv68M3RQn58syc1fiV6PsyhbInM5rVcCOBfU="
+  },
+  "scam_dialog": {
+    "replace_scam_image": true,
+    "scam_image_source": "branding/assets/scam-dialog.png",
+    "gradient_color_top_right": "0xFF1E3A8A",
+    "gradient_color_bottom_left": "0xFF2563EB",
+    "header_key": "ader_scam_header",
+    "ko": {
+      "ader_scam_header": "안내",
+      "scam_title": "에이더 원격 · 안전한 원격지원 안내",
+      "scam_text1": "지금 화면 공유를 시작하면 상대방이 이 휴대전화의 화면을 보고 조작할 수 있습니다. 에이더AI랩 지원 담당자가 먼저 요청한 경우에만 계속해 주세요.",
+      "scam_text2": "직접 요청하지 않은 전화나 문자로 원격 접속을 부탁받았다면 사기일 수 있습니다. 즉시 전화를 끊고 이 창을 닫아 주세요. 에이더AI랩은 전화로 비밀번호나 인증번호를 먼저 요구하지 않습니다."
+    },
+    "en": {
+      "ader_scam_header": "Safety check",
+      "scam_title": "Ader Remote · Remote Support Safety Check",
+      "scam_text1": "Starting screen sharing lets the other person see and control this phone. Continue only if Ader AI Lab support asked you first.",
+      "scam_text2": "If someone you do not know called or texted and asked you to start remote access, it may be a scam. Hang up and close this window. Ader AI Lab never asks for passwords or verification codes by phone first."
+    }
+  }
+}
