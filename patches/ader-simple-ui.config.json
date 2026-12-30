@@ -5,7 +5,7 @@
   "generated_at": "2026-12-30",
   "note": "에이더 원격 PC 고객용 초심플 UI 단일 설정. apply-simple-ui.py --mode customer 로 적용하면 고객용 화면만 보이고, 같은 소스에 --mode agent 로 적용하면 순정 RustDesk 전체 화면(상담원용)이 빌드된다.",
   "ui_mode": "customer",
-  "enable_agent_toggle": true,
+  "enable_agent_toggle": false,
   "window": {
     "customer": { "width": 720, "height": 560 },
     "agent": { "width": 1180, "height": 760 }
