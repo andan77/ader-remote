@@ -254,7 +254,7 @@ class _AderCustomerHomePageState extends State<AderCustomerHomePage> {
   }
 
   Future<void> _copyId() async {
-    final id = gFFI.serverModel.serverId.id;
+    final id = gFFI.serverModel.serverId.text.trim();
     if (id.isEmpty) return;
     await Clipboard.setData(ClipboardData(text: id));
     if (!mounted) return;
