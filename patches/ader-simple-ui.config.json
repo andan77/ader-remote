@@ -1,0 +1,51 @@
+{
+  "schema": 1,
+  "kit": "ader-remote-customer-ui",
+  "kit_version": "0.1.0",
+  "generated_at": "2026-12-30",
+  "note": "에이더 원격 PC 고객용 초심플 UI 단일 설정. apply-simple-ui.py --mode customer 로 적용하면 고객용 화면만 보이고, 같은 소스에 --mode agent 로 적용하면 순정 RustDesk 전체 화면(상담원용)이 빌드된다.",
+  "ui_mode": "customer",
+  "enable_agent_toggle": false,
+  "window": {
+    "customer": { "width": 720, "height": 560 },
+    "agent": { "width": 1180, "height": 760 }
+  },
+  "texts": {
+    "app_name": "에이더 원격",
+    "tagline": "에이더AI랩 원격지원",
+    "id_label": "내 ID",
+    "copy_label": "복사",
+    "copied_label": "복사됨",
+    "toast_copied": "복사되었습니다",
+    "pw_label": "일회용 비밀번호",
+    "refresh_label": "새로고침",
+    "refreshing_label": "변경 중...",
+    "help_line": "상담원에게 위 번호와 비밀번호를 알려 주세요.",
+    "legal_text": "AGPL-3.0 오픈소스 기반 · 소스 안내",
+    "legal_url": "https://github.com/andan77/ader-remote",
+    "settings_label": "설정",
+    "back_label": "뒤로",
+    "version_label": "버전"
+  },
+  "targets": {
+    "template": "patches/ader-customer-ui/ader_customer_home_page.dart",
+    "generated": "flutter/lib/desktop/pages/ader_customer_home_page.dart",
+    "gated_file": "flutter/lib/desktop/pages/desktop_tab_page.dart",
+    "settings_file": "flutter/lib/desktop/pages/desktop_setting_page.dart",
+    "import_line": "import 'package:flutter_hbb/desktop/pages/ader_customer_home_page.dart';"
+  },
+  "assets": [
+    { "src": "patches/ader-customer-ui/assets/icon.svg", "dst": "flutter/assets/icon.svg" },
+    { "src": "patches/ader-customer-ui/assets/icon.png", "dst": "flutter/assets/icon.png" },
+    { "src": "patches/ader-customer-ui/assets/logo_light.png", "dst": "flutter/assets/logo_light.png" },
+    { "src": "patches/ader-customer-ui/assets/logo_dark.png", "dst": "flutter/assets/logo_dark.png" },
+    { "src": "patches/ader-customer-ui/assets/logo.png", "dst": "flutter/assets/logo.png" },
+    { "src": "patches/ader-customer-ui/assets/app_icon.ico", "dst": "flutter/windows/runner/resources/app_icon.ico" },
+    { "src": "patches/ader-customer-ui/assets/tray-icon.ico", "dst": "res/tray-icon.ico" },
+    { "src": "patches/ader-customer-ui/assets/res-icon.ico", "dst": "res/icon.ico" },
+    { "src": "patches/ader-customer-ui/assets/res-32x32.png", "dst": "res/32x32.png" },
+    { "src": "patches/ader-customer-ui/assets/res-64x64.png", "dst": "res/64x64.png" },
+    { "src": "patches/ader-customer-ui/assets/res-128x128.png", "dst": "res/128x128.png" },
+    { "src": "patches/ader-customer-ui/assets/res-128x128@2x.png", "dst": "res/128x128@2x.png" }
+  ]
+}
